@@ -16,6 +16,11 @@ It will be better to set ```test``` to be true in line ```bool test = false;``` 
 
 Run ```taskkill /F /IM MiniBroker.exe``` to close the white window.
 
+## Customizing the overlay image
+
+Place a ```privacy.png``` file next to ```WindowInjection.dll``` (```jpg```, ```jpeg``` and ```bmp``` are also supported).
+The image is loaded when the privacy windows are created. If the file is missing or cannot be decoded, the image built into the DLL ([```img.cpp```](./WindowInjection/img.cpp)) is used.
+
 ## Projections
 
 ### [Img2Mem](./Img2Mem)
