@@ -42,6 +42,8 @@ enum ZBID
 const TCHAR* WindowTitle = _T("RustDeskPrivacyWindow");
 const TCHAR* ClassName = _T("RustDeskPrivacyWindowClass");
 const TCHAR* DefaultBmpPath = _T("C:\\aa.bmp");
+// Loaded from the DLL directory, so the overlay image can be replaced without rebuilding.
+const TCHAR* PrivacyImageFileNames[] = { _T("privacy.png"), _T("privacy.jpg"), _T("privacy.jpeg"), _T("privacy.bmp") };
 constexpr LONG PRIVACY_BITMAP_WIDTH = 1920;
 constexpr LONG PRIVACY_BITMAP_HEIGHT = 1080;
 constexpr UINT WM_RUSTDESK_REFRESH_WINDOWS = WM_APP + 1;
@@ -103,8 +105,6 @@ bool g_privacy_windows_visible = false;
 // Or use hard code bitmap data.
 TCHAR g_bmpPath[256] = { 0, };
 
-bool g_loadFromMemory = true;
-
 #ifdef WINDOWINJECTION_EXPORTS
 BitmapLoader g_bitmapLoader(false);
 #else
@@ -138,6 +138,8 @@ HWND FailCreatedWindow(HWND hwnd, const TCHAR* caption);
 void SetPrivacyWindowsVisible(bool visible);
 void DebugLogLastError(const TCHAR* caption);
 DWORD FinishPrivacyThread(DWORD result);
+bool GetModuleDirectory(HMODULE module, TCHAR* dir, size_t cch);
+bool FindPrivacyImagePath(HMODULE module, TCHAR* path, size_t cch);
 
 LRESULT CALLBACK TrashParentWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
@@ -671,6 +673,45 @@ DWORD FinishPrivacyThread(DWORD result)
 	return result;
 }
 
+bool GetModuleDirectory(HMODULE module, TCHAR* dir, size_t cch)
+{
+	if (0 == GetModuleFileName(module, dir, static_cast<DWORD>(cch)))
+	{
+		DebugLogLastError(_T("GetModuleFileName"));
+		return false;
+	}
+	auto slash = _tcsrchr(dir, _T('\\'));
+	if (!slash)
+	{
+		return false;
+	}
+	*slash = _T('\0');
+	return true;
+}
+
+bool FindPrivacyImagePath(HMODULE module, TCHAR* path, size_t cch)
+{
+	TCHAR dir[MAX_PATH] = { 0, };
+	if (!GetModuleDirectory(module, dir, _countof(dir)))
+	{
+		return false;
+	}
+	for (auto name : PrivacyImageFileNames)
+	{
+		if (0 >= _sntprintf_s(path, cch, _TRUNCATE, _T("%s\\%s"), dir, name))
+		{
+			continue;
+		}
+		const auto attrs = GetFileAttributes(path);
+		if (INVALID_FILE_ATTRIBUTES != attrs && 0 == (attrs & FILE_ATTRIBUTE_DIRECTORY))
+		{
+			return true;
+		}
+	}
+	path[0] = _T('\0');
+	return false;
+}
+
 DWORD WINAPI UwU(LPVOID lpParam)
 {
 	g_module = reinterpret_cast<HMODULE>(lpParam);
@@ -692,20 +733,25 @@ DWORD WINAPI UwU(LPVOID lpParam)
 
 	long rect[4] = { 0, 0, PRIVACY_BITMAP_WIDTH, PRIVACY_BITMAP_HEIGHT };
 	auto DIBres = EBitmapLoader::kErrUnknown;
-	if (g_loadFromMemory)
+	TCHAR imagePath[MAX_PATH] = { 0, };
+	if (FindPrivacyImagePath(g_module, imagePath, _countof(imagePath)))
+	{
+		DIBres = g_bitmapLoader.CreateDIBFromFile(imagePath, rect);
+		if (EBitmapLoader::kOk != DIBres)
+		{
+			ShowBitmapLoaderErrorMsg(_T("CreateDIBFromFile"), DIBres, g_bitmapLoader.GetLastErrMsg());
+		}
+	}
+	if (EBitmapLoader::kOk != DIBres)
 	{
 		DIBres = g_bitmapLoader.CreateDIBFromMemory(
 			(char*)(g_img),
 			static_cast<unsigned int>(g_imgLen),
 			rect);
 	}
-	else
-	{
-		DIBres = g_bitmapLoader.CreateDIBFromFile(DefaultBmpPath, rect);
-	}
 	if (EBitmapLoader::kOk != DIBres)
 	{
-		ShowBitmapLoaderErrorMsg(_T("CreateDIBFromFile"), DIBres, g_bitmapLoader.GetLastErrMsg());
+		ShowBitmapLoaderErrorMsg(_T("CreateDIBFromMemory"), DIBres, g_bitmapLoader.GetLastErrMsg());
 		return FinishPrivacyThread(0);
 	}
 
